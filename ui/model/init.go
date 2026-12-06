@@ -58,6 +58,7 @@ func New(p player.Engine, pl *playlist.Playlist, providers []provider.Entry, def
 		historyStore:     hist,
 		favStore:         favs,
 		showAlbumHeaders: false,
+		autoplay:         true,
 		reports:          &reportQueue{},
 		artworkCache:     &artworkCache{},
 		lyricsCancel:     &cancelSlot{},

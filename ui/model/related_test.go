@@ -65,14 +65,17 @@ func TestAddSimilarTracksAndAutoplay(t *testing.T) {
 		t.Fatalf("playlist.Len() = %d, want 3", m.playlist.Len())
 	}
 
-	// Toggling autoplay on and off updates state cleanly.
-	m.toggleAutoplay()
+	// Autoplay is enabled by default; toggling turns it off then back on.
 	if !m.autoplay {
-		t.Fatal("autoplay = false after first toggle, want true")
+		t.Fatal("autoplay = false by default, want true")
 	}
 	m.toggleAutoplay()
 	if m.autoplay {
-		t.Fatal("autoplay = true after second toggle, want false")
+		t.Fatal("autoplay = true after first toggle, want false")
+	}
+	m.toggleAutoplay()
+	if !m.autoplay {
+		t.Fatal("autoplay = false after second toggle, want true")
 	}
 }
 

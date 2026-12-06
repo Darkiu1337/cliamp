@@ -85,6 +85,11 @@ func searchYouTube(ctx context.Context, query string, limit int, browser string,
 			},
 		})
 	}
+	for i := range tracks {
+		if isMusic && strings.HasPrefix(tracks[i].Path, "https://www.youtube.com/watch?v=") {
+			tracks[i].Path = "https://music.youtube.com/watch?v=" + strings.TrimPrefix(tracks[i].Path, "https://www.youtube.com/watch?v=")
+		}
+	}
 	out = append(out, tracks...)
 	return out, nil
 }
