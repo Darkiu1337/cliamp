@@ -122,7 +122,12 @@ const (
 	// MetaKindAlbum is the MetaKind value for an album placeholder: a search
 	// result standing for a whole album, expanded to its tracks when chosen.
 	MetaKindAlbum = "album"
-	// MetaAlbumID carries the provider-side album id of an album placeholder.
+	// MetaKindPlaylist is the MetaKind value for a playlist placeholder: a
+	// search result standing for a whole playlist, expanded to its tracks when
+	// chosen.
+	MetaKindPlaylist = "playlist"
+	// MetaAlbumID carries the provider-side album or playlist id of an
+	// expandable placeholder.
 	MetaAlbumID = "albumID"
 )
 
@@ -133,10 +138,23 @@ func (t Track) IsAlbum() bool {
 	return t.ProviderMeta[MetaKind] == MetaKindAlbum
 }
 
-// AlbumID returns the provider-side album id of an album placeholder, or ""
-// when the track is not one.
+// IsPlaylist reports whether the track is a playlist placeholder rather than
+// something playable on its own. Callers must expand it with the provider's
+// AlbumTracks before handing it to the player.
+func (t Track) IsPlaylist() bool {
+	return t.ProviderMeta[MetaKind] == MetaKindPlaylist
+}
+
+// IsExpandable reports whether the track is an album or playlist placeholder
+// that must be expanded into its tracks before playback.
+func (t Track) IsExpandable() bool {
+	return t.IsAlbum() || t.IsPlaylist()
+}
+
+// AlbumID returns the provider-side id of an album or playlist placeholder, or
+// "" when the track is not one.
 func (t Track) AlbumID() string {
-	if !t.IsAlbum() {
+	if !t.IsExpandable() {
 		return ""
 	}
 	return t.ProviderMeta[MetaAlbumID]

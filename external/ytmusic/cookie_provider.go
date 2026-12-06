@@ -379,20 +379,9 @@ func (p *CookieProvider) TracksWindow(playlistID string, offset, limit int) ([]p
 	return p.base.fetchTrackWindow(target, offset, limit)
 }
 
-// SearchTracks performs a search query using yt-dlp's ytsearch: protocol.
+// SearchTracks performs a search query using yt-dlp for both playlists and tracks.
 func (p *CookieProvider) SearchTracks(ctx context.Context, query string, limit int) ([]playlist.Track, error) {
-	q := strings.TrimSpace(query)
-	if q == "" {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = 10
-	}
-	tracks, err := resolve.ResolveYTDLBatchContext(ctx, fmt.Sprintf("ytsearch%d:%s", limit, q), 0, 0, p.base.browser)
-	if err != nil {
-		return nil, fmt.Errorf("ytmusic: search tracks: %w", err)
-	}
-	return tracks, nil
+	return searchYouTube(ctx, query, limit, p.base.browser, p.kind == KindMusic)
 }
 
 // Refresh clears the cached playlists.

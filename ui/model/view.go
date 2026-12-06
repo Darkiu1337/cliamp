@@ -1070,29 +1070,32 @@ func (m Model) renderPlaybackHeader() string {
 	// the header only shows them when there is no pane to hold them.
 	if !m.layout.twoColumn {
 		if m.focus == focusShuffle {
-			value := "Off"
+			value := "Desl."
 			if m.playlist.Shuffled() {
-				value = "On"
+				value = "Lig."
 			}
-			badges = append(badges, activeToggle.Render("[Shuffle ▸ "+value+"]"))
+			badges = append(badges, activeToggle.Render("[Aleatório ▸ "+value+"]"))
 		} else if m.playlist.Shuffled() {
-			badges = append(badges, activeToggle.Render("[Shuffle]"))
+			badges = append(badges, activeToggle.Render("[Aleatório]"))
 		} else {
-			badges = append(badges, dimStyle.Render("[")+trackStyle.Render("Shuffle")+dimStyle.Render("]"))
+			badges = append(badges, dimStyle.Render("[")+trackStyle.Render("Aleatório")+dimStyle.Render("]"))
 		}
 
 		repeatVal := m.playlist.Repeat().String()
 		if m.focus == focusRepeat {
-			badges = append(badges, activeToggle.Render(fmt.Sprintf("[Repeat ▸ %s]", repeatVal)))
+			badges = append(badges, activeToggle.Render(fmt.Sprintf("[Repetir ▸ %s]", repeatVal)))
 		} else if m.playlist.Repeat() != 0 {
-			badges = append(badges, activeToggle.Render(fmt.Sprintf("[Repeat: %s]", repeatVal)))
+			badges = append(badges, activeToggle.Render(fmt.Sprintf("[Repetir: %s]", repeatVal)))
 		} else {
-			badges = append(badges, dimStyle.Render("[")+trackStyle.Render("Repeat")+dimStyle.Render(": ")+dimStyle.Render(repeatVal)+dimStyle.Render("]"))
+			badges = append(badges, dimStyle.Render("[")+trackStyle.Render("Repetir")+dimStyle.Render(": ")+dimStyle.Render(repeatVal)+dimStyle.Render("]"))
 		}
 	}
 
+	if m.autoplay {
+		badges = append(badges, activeToggle.Render("[Autoplay]"))
+	}
 	if qLen := m.playlist.QueueLen(); qLen > 0 {
-		badges = append(badges, activeToggle.Render(fmt.Sprintf("[Queue: %d]", qLen)))
+		badges = append(badges, activeToggle.Render(fmt.Sprintf("[Fila: %d]", qLen)))
 	}
 	// Render from the cached favSet: the render path must not hit disk.
 	if count := len(m.favSet); count > 0 {
@@ -1134,12 +1137,12 @@ func (m Model) renderProviderList() string {
 		return ""
 	}
 	if m.provPane.signIn {
-		return dimStyle.Render(fmt.Sprintf("  Sign in to %s. Press Enter to continue.", m.provider.Name()))
+		return dimStyle.Render(fmt.Sprintf("  Entrar em %s. Pressione Enter para continuar.", m.provider.Name()))
 	}
 	if m.provPane.loading && (len(m.provPane.lists) == 0 || m.provSearch.loading) && !m.provSearch.active {
-		label := fmt.Sprintf("Loading %s…", m.provider.Name())
+		label := fmt.Sprintf("Carregando %s…", m.provider.Name())
 		if m.provSearch.loading {
-			label = fmt.Sprintf("Searching %s…", m.provider.Name())
+			label = fmt.Sprintf("Buscando em %s…", m.provider.Name())
 		}
 		lines := []string{loadingLine(label)}
 		if m.provPane.authURL != "" {
@@ -1159,23 +1162,23 @@ func (m Model) renderProviderList() string {
 
 	if m.provSearch.active {
 		_, searchable := m.provider.(provider.CatalogSearcher)
-		mode := "Filter: "
+		mode := "Filtrar: "
 		if searchable {
-			mode = "Search: "
+			mode = "Buscar: "
 		}
 		lines = append(lines, m.filterHeader(mode+m.provider.Name(), "provider-search", m.provSearch.query, ""))
 
 		if searchable {
 			if m.provSearch.query == "" {
-				lines = append(lines, dimStyle.Render("  Type a query, Enter to search..."))
+				lines = append(lines, dimStyle.Render("  Digite uma busca e pressione Enter..."))
 			} else {
-				lines = append(lines, dimStyle.Render("  Press Enter to search"))
+				lines = append(lines, dimStyle.Render("  Pressione Enter para buscar"))
 			}
 		} else {
 			if m.provSearch.query == "" {
-				lines = append(lines, dimStyle.Render("  Type to filter…"))
+				lines = append(lines, dimStyle.Render("  Digite para filtrar…"))
 			} else if len(m.provSearch.results) == 0 {
-				lines = append(lines, dimStyle.Render("  No matches"))
+				lines = append(lines, dimStyle.Render("  Nenhum resultado"))
 			} else {
 				visible := max(0, min(visibleBudget-1, len(m.provSearch.results)))
 				scroll := m.provSearch.scroll
@@ -1348,9 +1351,9 @@ func (m Model) renderPlaylist() string {
 	if trackCount == 0 {
 		var lines []string
 		if m.feedLoading || (m.provPane.loading && m.activeProviderPlaylistID != "") {
-			lines = append(lines, loadingLine("Loading feed…"))
+			lines = append(lines, loadingLine("Carregando feed…"))
 		} else {
-			lines = append(lines, dimStyle.Render("  No tracks loaded."), dimStyle.Render("  To add music, press one of these keys:"), "")
+			lines = append(lines, dimStyle.Render("  Nenhuma faixa carregada."), dimStyle.Render("  Para adicionar música, pressione uma destas teclas:"), "")
 			for _, key := range []string{"esc", "o", "u", "ctrl+f"} {
 				if hint := m.commandHint(commandModeMain, key); hint != "" {
 					lines = append(lines, hint)

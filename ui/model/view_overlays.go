@@ -16,7 +16,7 @@ func (m Model) renderVisPickerList() string {
 	total := len(m.visPicker.modes)
 	count := m.visPicker.viewCount(total)
 	if count == 0 {
-		return bodyMessage("No matches.", budget)
+		return bodyMessage("Nenhum resultado.", budget)
 	}
 	return windowListFunc(count, m.visPicker.cursor, m.visPicker.scroll, budget, func(i int) string {
 		raw, ok := m.visPicker.rawIndex(i, total)
@@ -29,9 +29,9 @@ func (m Model) renderVisPickerList() string {
 
 func (m Model) visPickerHeaderLine() string {
 	if m.visPicker.isFiltered() {
-		return m.filterHeader("Filter: Visualizers", "visualizer-picker-filter", m.visPicker.filter, fmt.Sprintf("%d/%d", m.visPickerViewCount(), len(m.visPicker.modes)))
+		return m.filterHeader("Filtrar: Visualizadores", "visualizer-picker-filter", m.visPicker.filter, fmt.Sprintf("%d/%d", m.visPickerViewCount(), len(m.visPicker.modes)))
 	}
-	return sepHeaderN("Visualizers", m.visPicker.cursor+1, m.visPickerViewCount(), m.layout.panelWidth)
+	return sepHeaderN("Visualizadores", m.visPicker.cursor+1, m.visPickerViewCount(), m.layout.panelWidth)
 }
 
 // — playlist (inline) —
@@ -281,9 +281,9 @@ func (m Model) renderSearchList() string {
 	}
 
 	if len(m.search.results) == 0 {
-		msg := "Type to search…"
+		msg := "Digite para buscar…"
 		if m.search.query != "" {
-			msg = "No matches"
+			msg = "Nenhum resultado"
 		}
 		return strings.Join(fitLines([]string{dimStyle.Render("  " + msg)}, budget), "\n")
 	}

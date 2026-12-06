@@ -397,6 +397,7 @@ type requestState struct {
 	queue                 uint64
 	devices               uint64
 	pick                  uint64
+	related               uint64
 }
 
 func nextRequest(gen *uint64) uint64 {

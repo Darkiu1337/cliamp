@@ -669,7 +669,7 @@ func (m *Model) tickGapless() (cmds []tea.Cmd, playing bool) {
 	m.err = nil
 	// Gapless advances without calling playTrack(), so emit now-playing here.
 	m.nowPlaying(newTrack)
-	return []tea.Cmd{startCmd, m.preloadNext()}, true
+	return []tea.Cmd{startCmd, m.preloadNext(), m.maybeAutoplaySimilar(newTrack, false)}, true
 }
 
 // tickDrain handles a track that played to its end with no preloaded next
@@ -707,6 +707,9 @@ func (m *Model) tickDrain(now time.Time) tea.Cmd {
 
 	next, ok := m.advanceToNext()
 	if !ok {
+		if m.autoplay {
+			return m.maybeAutoplaySimilar(finishedTrack, true)
+		}
 		return nil
 	}
 	// Stop the player before dispatching the async playTrack command.

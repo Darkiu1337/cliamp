@@ -3,9 +3,13 @@ package model
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"golang.org/x/text/runes"
+	"golang.org/x/text/transform"
+	"golang.org/x/text/unicode/norm"
 )
 
 // keymapEntry is a row in the Ctrl+K overlay. Rows with `divider = true` are
@@ -96,9 +100,9 @@ func (m Model) buildKeymapEntries() []keymapEntry {
 		entry := keymapEntry{key: command.KeyLabel, action: label}
 		switch run := command.runKey(); {
 		case run == "":
-			entry.hint = "Close the keymap. Then press " + command.KeyLabel + "."
+			entry.hint = "Feche a ajuda e pressione " + command.KeyLabel + "."
 		case command.Mode&mode == 0:
-			entry.hint = label + " is not available in " + screen + "."
+			entry.hint = label + " não está disponível em " + screen + "."
 		default:
 			entry.run = run
 		}
@@ -106,13 +110,13 @@ func (m Model) buildKeymapEntries() []keymapEntry {
 	}
 
 	if mode != commandModeMain {
-		out = append(out, keymapEntry{action: "— current: " + screen + " —", divider: true})
+		out = append(out, keymapEntry{action: "— atual: " + screen + " —", divider: true})
 		for _, command := range commandRegistry {
 			if command.Mode != commandModeAny && (command.Keymap || command.ContextHelp) && command.enabled(&m) && command.Mode&mode != 0 {
 				add(command)
 			}
 		}
-		out = append(out, keymapEntry{action: "— player & library —", divider: true})
+		out = append(out, keymapEntry{action: "— player e biblioteca —", divider: true})
 	}
 	for _, command := range commandRegistry {
 		if command.Keymap && command.enabled(&m) {
@@ -155,21 +159,21 @@ func (m Model) commandContext() (commandMode, string) {
 	switch m.focus {
 	case focusProvider:
 		if m.provSearch.active {
-			return commandModeProviderSearch, "Provider Filter"
+			return commandModeProviderSearch, "Filtro de Provedor"
 		}
-		return commandModeProvider, "Provider"
+		return commandModeProvider, "Provedor"
 	case focusEQ:
-		return commandModeEQ, "Equalizer"
+		return commandModeEQ, "Equalizador"
 	case focusVolume:
 		return commandModeVolume, "Volume"
 	case focusShuffle:
-		return commandModeShuffle, "Shuffle"
+		return commandModeShuffle, "Aleatório"
 	case focusRepeat:
-		return commandModeRepeat, "Repeat"
+		return commandModeRepeat, "Repetir"
 	case focusSpeed:
-		return commandModeSpeed, "Speed"
+		return commandModeSpeed, "Velocidade"
 	case focusProvPill:
-		return commandModeProviderPill, "Source"
+		return commandModeProviderPill, "Fonte"
 	default:
 		return commandModeMain, "Playlist"
 	}
@@ -184,9 +188,9 @@ func (m *Model) keymapCount() int {
 // separator with the match count.
 func (m Model) keymapHeaderLine() string {
 	if m.keymap.isFiltered() {
-		return m.filterHeader("Filter: Keymap", "keymap", m.keymap.filter, fmt.Sprintf("%d/%d", m.keymapCount(), len(m.keymap.entries)))
+		return m.filterHeader("Pesquisar Ajuda", "keymap", m.keymap.filter, fmt.Sprintf("%d/%d", m.keymapCount(), len(m.keymap.entries)))
 	}
-	return sepHeaderN("Keymap", m.keymap.cursor+1, len(m.keymap.entries), m.layout.panelWidth)
+	return sepHeaderN("Ajuda / Atalhos (/ ou Ctrl+F para pesquisar)", m.keymap.cursor+1, len(m.keymap.entries), m.layout.panelWidth)
 }
 
 // keymapMaybeAdjustScroll keeps the cursor visible in the current keymap window.
@@ -200,6 +204,8 @@ func (m *Model) openKeymap() {
 	m.keymap.filterList = filterList{}
 	m.keymap.entries = m.buildKeymapEntries()
 	m.keymap.visible = true
+	m.keymap.beginFilter()
+	m.updateKeymapFilter()
 	// The keymap now renders in the playlist region; recompute chrome so its
 	// header/help are reflected in the visible-row budget, then fit the cursor.
 	m.refreshChrome()
@@ -218,6 +224,40 @@ func (m *Model) closeKeymap() {
 }
 
 func (m *Model) handleKeymapSearchKey(msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "ctrl+k":
+		m.closeKeymap()
+		return nil
+	case "esc":
+		if m.keymap.filter == "" {
+			m.closeKeymap()
+			return nil
+		}
+	case "enter":
+		if m.keymap.filter != "" && m.keymapCount() > 0 {
+			return m.runKeymapEntry()
+		}
+	case "up":
+		if count := m.keymapCount(); count > 0 {
+			if m.keymap.cursor > 0 {
+				m.keymap.cursor--
+			} else {
+				m.keymap.cursor = count - 1
+			}
+			m.keymapMaybeAdjustScroll(m.effectivePlaylistVisible())
+		}
+		return nil
+	case "down":
+		if count := m.keymapCount(); count > 0 {
+			if m.keymap.cursor < count-1 {
+				m.keymap.cursor++
+			} else {
+				m.keymap.cursor = 0
+			}
+			m.keymapMaybeAdjustScroll(m.effectivePlaylistVisible())
+		}
+		return nil
+	}
 	if m.filterKey(&m.keymap.filterList, "keymap", msg, len(m.keymap.entries), m.updateKeymapFilter) {
 		m.keymapMaybeAdjustScroll(m.effectivePlaylistVisible())
 	}
@@ -244,7 +284,7 @@ func (m *Model) handleKeymapKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "esc", "ctrl+k", "?", "q":
 		m.closeKeymap()
 
-	case "/":
+	case "/", "ctrl+f":
 		m.keymap.beginFilter()
 		m.updateKeymapFilter()
 		return nil
@@ -290,7 +330,7 @@ func (m *Model) runKeymapEntry() tea.Cmd {
 	if !ok {
 		hint := entry.hint
 		if hint == "" {
-			hint = "Close the keymap. Then press " + entry.key + "."
+			hint = "Feche a ajuda e pressione " + entry.key + "."
 		}
 		m.status.Warning(hint, statusTTLMedium)
 		return nil
@@ -299,17 +339,28 @@ func (m *Model) runKeymapEntry() tea.Cmd {
 	return m.handleKey(msg)
 }
 
+// normalizeFilterText lowercases and strips diacritics so PT-BR queries like
+// "musica" match "música".
+func normalizeFilterText(s string) string {
+	t := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+	res, _, err := transform.String(t, strings.ToLower(s))
+	if err != nil {
+		return strings.ToLower(s)
+	}
+	return res
+}
+
 // updateKeymapFilter rebuilds the filtered indices and clamps the cursor. An
 // empty query keeps every entry. A query skips the section dividers.
 func (m *Model) updateKeymapFilter() {
-	query := strings.ToLower(m.keymap.filter)
+	query := normalizeFilterText(m.keymap.filter)
 	m.keymap.recompute(len(m.keymap.entries), func(i int) bool {
 		e := m.keymap.entries[i]
 		if query == "" {
 			return true
 		}
-		return !e.divider && (strings.Contains(strings.ToLower(e.key), query) ||
-			strings.Contains(strings.ToLower(e.action), query))
+		return !e.divider && (strings.Contains(normalizeFilterText(e.key), query) ||
+			strings.Contains(normalizeFilterText(e.action), query))
 	})
 }
 
@@ -325,9 +376,9 @@ func (m Model) renderKeymapList() string {
 	total := len(m.keymap.entries)
 	count := m.keymap.viewCount(total)
 	if count == 0 {
-		msg := "(empty)"
+		msg := "(vazio)"
 		if m.keymap.filter != "" {
-			msg = "No matches"
+			msg = "Nenhum resultado"
 		}
 		return strings.Join(fitLines([]string{dimStyle.Render("  " + msg)}, budget), "\n")
 	}
@@ -344,11 +395,7 @@ func (m Model) renderKeymapList() string {
 			continue
 		}
 		line := fmt.Sprintf("%-10s %s", entry.key, entry.action)
-		if m.keymap.filtering {
-			lines = append(lines, dimStyle.Render("  "+line))
-		} else {
-			lines = append(lines, cursorLine(line, i == m.keymap.cursor))
-		}
+		lines = append(lines, cursorLine(line, i == m.keymap.cursor))
 	}
 	return strings.Join(padLines(lines, budget, len(lines)), "\n")
 }

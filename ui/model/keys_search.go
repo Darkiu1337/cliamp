@@ -318,9 +318,9 @@ func (m *Model) handleNetSearchInputKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		if !m.netSearch.loading {
-			prefix := "ytsearch10:"
+			prefix := "ytsearch25:"
 			if m.netSearch.soundcloud {
-				prefix = "scsearch10:"
+				prefix = "scsearch25:"
 			}
 			m.netSearch.loading = true
 			m.netSearch.err = ""

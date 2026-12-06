@@ -481,13 +481,17 @@ type searchOverlayRow struct {
 	Section string
 }
 
-// searchOverlaySection names the section a search result belongs to. Albums are
-// placeholders that expand into a record; everything else plays as-is.
+// searchOverlaySection names the section a search result belongs to. Albums and
+// playlists are placeholders that expand into their tracks; everything else
+// plays as-is.
 func searchOverlaySection(t playlist.Track) string {
-	if t.IsAlbum() {
-		return "Albums"
+	if t.IsPlaylist() {
+		return "Playlists"
 	}
-	return "Tracks"
+	if t.IsAlbum() {
+		return "Álbuns"
+	}
+	return "Músicas"
 }
 
 // searchOverlayRows walks the search results from scroll, emitting a separator

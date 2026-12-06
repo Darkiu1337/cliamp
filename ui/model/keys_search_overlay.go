@@ -43,7 +43,7 @@ func (m *Model) handleSearchOverlayInputKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.searchOverlay.loading = true
 			m.searchOverlay.request = m.searchOverlay.query
 			m.searchOverlay.err = ""
-			return fetchSearchOverlayCmd(m.newSearchOverlayRequestContext(30*time.Second), s, m.searchOverlay.prov.Name(), m.searchOverlay.request, nextRequest(&m.requests.searchOverlay))
+			return fetchSearchOverlayCmd(m.newSearchOverlayRequestContext(45*time.Second), s, m.searchOverlay.prov.Name(), m.searchOverlay.request, nextRequest(&m.requests.searchOverlay))
 		}
 	default:
 		if m.editText("search-overlay", &m.searchOverlay.query, msg) {
@@ -103,7 +103,7 @@ func (m *Model) handleSearchOverlayResultsKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		if count > 0 && !m.searchOverlayBusy() {
 			track := m.searchOverlay.results[m.searchOverlay.cursor]
-			if track.IsAlbum() {
+			if track.IsExpandable() {
 				return m.expandSearchOverlayAlbum(track, searchOverlayAlbumPlay)
 			}
 			m.closeSearchOverlay()
@@ -112,7 +112,7 @@ func (m *Model) handleSearchOverlayResultsKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "a":
 		if count > 0 && !m.searchOverlayBusy() {
 			track := m.searchOverlay.results[m.searchOverlay.cursor]
-			if track.IsAlbum() {
+			if track.IsExpandable() {
 				return m.expandSearchOverlayAlbum(track, searchOverlayAlbumAppend)
 			}
 			if !m.keepSearchOpen {
@@ -123,7 +123,7 @@ func (m *Model) handleSearchOverlayResultsKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "q":
 		if count > 0 && !m.searchOverlayBusy() {
 			track := m.searchOverlay.results[m.searchOverlay.cursor]
-			if track.IsAlbum() {
+			if track.IsExpandable() {
 				return m.expandSearchOverlayAlbum(track, searchOverlayAlbumQueueNext)
 			}
 			if !m.keepSearchOpen {
@@ -147,8 +147,8 @@ func (m *Model) handleSearchOverlayResultsKey(msg tea.KeyPressMsg) tea.Cmd {
 			track := m.searchOverlay.results[m.searchOverlay.cursor]
 			// The playlist picker adds one track; an album is many, and Spotify
 			// has no single call to add a whole record.
-			if track.IsAlbum() {
-				m.setSearchOverlayError("You cannot add a whole album to a playlist. Select a track, then press p.")
+			if track.IsExpandable() {
+				m.setSearchOverlayError("You cannot add a whole album or playlist to a playlist. Select a track, then press p.")
 				return nil
 			}
 			m.searchOverlay.selTrack = track
@@ -159,7 +159,7 @@ func (m *Model) handleSearchOverlayResultsKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "f":
 		if !m.searchOverlayBusy() && m.searchOverlay.cursor >= 0 && m.searchOverlay.cursor < count {
 			track := m.searchOverlay.results[m.searchOverlay.cursor]
-			if !track.IsAlbum() {
+			if !track.IsExpandable() {
 				return m.favoriteTrackKey(track)
 			}
 			if m.toggleFavorite(m.searchOverlay.prov, track.AlbumID()) && m.isActiveProvider(m.searchOverlay.prov.Name()) {
@@ -220,7 +220,7 @@ func (m *Model) replaceFromSearchOverlay() tea.Cmd {
 		return nil
 	}
 	track := m.searchOverlay.results[cursor]
-	if track.IsAlbum() {
+	if track.IsExpandable() {
 		return m.expandSearchOverlayAlbum(track, searchOverlayAlbumReplace)
 	}
 	m.closeSearchOverlay()

@@ -92,21 +92,21 @@ func (f focusArea) label() string {
 	case focusVolume:
 		return "Volume"
 	case focusEQ:
-		return "Equalizer"
+		return "Equalizador"
 	case focusShuffle:
-		return "Shuffle"
+		return "Aleatório"
 	case focusRepeat:
-		return "Repeat"
+		return "Repetir"
 	case focusSpeed:
-		return "Speed"
+		return "Velocidade"
 	case focusProvPill:
-		return "Source"
+		return "Fonte"
 	case focusProvider:
-		return "Provider"
+		return "Provedor"
 	case focusSearch:
-		return "Search"
+		return "Buscar"
 	case focusNetSearch:
-		return "Online Search"
+		return "Busca Online"
 	default:
 		return ""
 	}
@@ -417,6 +417,10 @@ type Model struct {
 	// answer clears feedLoading, so a stale answer leaves a newer resolve
 	// marked as loading.
 	feedRequest uint64
+
+	// Similar-song radio / Autoplay mode
+	autoplay        bool
+	relatedInFlight bool
 
 	// ytdlArtistCancel stops the uploader lookup of the playing track. The
 	// next track start calls it, so a fast skip ends the yt-dlp process.

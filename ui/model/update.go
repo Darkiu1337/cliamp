@@ -293,6 +293,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.handleSearchOverlayCreated(msg)
 		return m, nil
 
+	case relatedTracksLoadedMsg:
+		cmd := m.handleRelatedTracksLoaded(msg)
+		return m, cmd
+
 	case provAuthDoneMsg:
 		cmd := m.handleProvAuthDone(msg)
 		return m, cmd

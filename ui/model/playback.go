@@ -32,6 +32,8 @@ func (m *Model) replacePlaylist(tracks []playlist.Track) {
 // start.
 func (m *Model) replacePlaylistAt(tracks []playlist.Track, start int) {
 	nextRequest(&m.requests.queue)
+	nextRequest(&m.requests.related)
+	m.relatedInFlight = false
 	// The new queue no longer holds the provider playlist loaded before it.
 	// A provider load sets its own after replacing.
 	m.activeProviderPlaylistID = ""
@@ -469,7 +471,7 @@ func (m *Model) playTrack(track playlist.Track) tea.Cmd {
 		m.buffering = true
 		m.bufferingAt = time.Now()
 		m.err = nil
-		return tea.Batch(playStreamCmd(m.player, track.Path, dur, m.startPosition(track), m.requests.stream), fetchCmd)
+		return tea.Batch(playStreamCmd(m.player, track.Path, dur, m.startPosition(track), m.requests.stream), fetchCmd, m.maybeAutoplaySimilar(track, false))
 	}
 	if err := m.player.PlayAt(track.Path, dur, m.startPosition(track)()); err != nil {
 		// Provider session went stale (e.g. Spotify auth expired and
@@ -489,7 +491,7 @@ func (m *Model) playTrack(track playlist.Track) tea.Cmd {
 		// start seek failed.
 		resumeCmd := m.applyResume()
 		m.nowPlaying(track)
-		return tea.Batch(resumeCmd, m.preloadNext(), fetchCmd, m.backfillLoadedPlaylistDuration(track))
+		return tea.Batch(resumeCmd, m.preloadNext(), fetchCmd, m.backfillLoadedPlaylistDuration(track), m.maybeAutoplaySimilar(track, false))
 	}
 
 	if fetchCmd != nil {

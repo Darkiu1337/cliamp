@@ -612,7 +612,7 @@ type searchOverlayCreatedMsg struct {
 
 func fetchSearchOverlayCmd(ctx context.Context, s provider.Searcher, providerName, query string, gen uint64) tea.Cmd {
 	return func() tea.Msg {
-		tracks, err := s.SearchTracks(ctx, query, 20)
+		tracks, err := s.SearchTracks(ctx, query, 40)
 		return searchOverlayResultsMsg{tracks: tracks, err: err, providerName: providerName, query: query, gen: gen}
 	}
 }

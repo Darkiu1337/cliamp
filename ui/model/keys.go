@@ -754,6 +754,12 @@ func (m *Model) handleMainKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "ctrl+f":
 		m.openProviderSearch()
 
+	case "ctrl+l":
+		return m.addSimilarTracks()
+
+	case "ctrl+a":
+		return m.toggleAutoplay()
+
 	case "ctrl+j":
 		m.openJumpMode()
 	case "p":
