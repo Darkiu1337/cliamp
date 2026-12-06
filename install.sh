@@ -96,6 +96,45 @@ if [[ "$INSTALL_DIR" != "$HOME/.local/bin" && -f "$HOME/.local/bin/cliamp" && ! 
   install -m 0755 "$BUILD_BIN" "$HOME/.local/bin/cliamp"
 fi
 
+# Instala o atalho no menu de aplicativos (.desktop) e os ícones no perfil do usuário.
+install_desktop_entry() {
+  local apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  local icons_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
+  mkdir -p "$apps_dir" "$icons_dir/512x512/apps" "$icons_dir/scalable/apps"
+
+  if [[ -f "$SRC_DIR/Cliamp.png" ]]; then
+    install -m 0644 "$SRC_DIR/Cliamp.png" "$icons_dir/512x512/apps/cliamp.png"
+  fi
+  if [[ -f "$SRC_DIR/Cliamp.svg" ]]; then
+    install -m 0644 "$SRC_DIR/Cliamp.svg" "$icons_dir/scalable/apps/cliamp.svg"
+  fi
+
+  cat > "$apps_dir/cliamp.desktop" <<EOF
+[Desktop Entry]
+Name=cliamp
+GenericName=Player de Música
+Comment=Player de música retrô no terminal inspirado no Winamp 2.x
+Exec=$INSTALL_DIR/cliamp
+Icon=cliamp
+Terminal=true
+Type=Application
+Categories=Audio;Music;Player;AudioVideo;ConsoleOnly;
+Keywords=music;musica;audio;player;terminal;tui;winamp;radio;podcast;youtube;ytmusic;
+StartupNotify=false
+EOF
+  chmod 0644 "$apps_dir/cliamp.desktop"
+
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$icons_dir" >/dev/null 2>&1 || true
+  fi
+  ok "Atalho do menu de apps instalado em $apps_dir/cliamp.desktop"
+}
+
+install_desktop_entry
+
 ACTIVE_BIN="$(command -v cliamp || true)"
 ok "cliamp instalado em $INSTALL_DIR/cliamp"
 if [[ -n "$ACTIVE_BIN" ]]; then
