@@ -744,7 +744,7 @@ func (m *Model) handleIPCLyrics(request ipcLyricsRequest) tea.Cmd {
 	lookups := lyricsLookups(track, m.trackLyricsSources())
 	ctx := requestContext(request.Context)
 	return func() tea.Msg {
-		lines, err := lyrics.LookupWithDuration(ctx, track.EmbeddedLyrics, artist, title, dur, lookups...)
+		lines, err := lyrics.LookupForTrack(ctx, track.EmbeddedLyrics, artist, title, track.Path, dur, lookups...)
 		if err != nil {
 			request.Reply <- ipc.Response{OK: false, Error: err.Error()}
 			return nil

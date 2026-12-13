@@ -121,6 +121,13 @@ func Lookup(ctx context.Context, embedded, artist, title string, sources ...Sour
 // "(Live)") to pick the best-synced LRCLIB candidate instead of blindly taking
 // the first search result.
 func LookupWithDuration(ctx context.Context, embedded, artist, title string, duration time.Duration, sources ...Source) ([]Line, error) {
+	return LookupForTrack(ctx, embedded, artist, title, "", duration, sources...)
+}
+
+// LookupForTrack behaves like LookupWithDuration, and also uses trackPath (e.g.
+// a YouTube URL) to detect non-music video intros and mid-song skits via
+// SponsorBlock when the video duration differs from the studio master.
+func LookupForTrack(ctx context.Context, embedded, artist, title, trackPath string, duration time.Duration, sources ...Source) ([]Line, error) {
 	if lines := ParseEmbedded(embedded); len(lines) > 0 {
 		return lines, nil
 	}
@@ -138,15 +145,15 @@ func LookupWithDuration(ctx context.Context, embedded, artist, title string, dur
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return fetch(ctx, artist, title, duration)
+	return fetch(ctx, artist, title, trackPath, duration)
 }
 
 // fetch requests lyrics for the given artist and title.
-// It tries LRCLIB first, then falls back to NetEase Cloud Music.
+// It tries LyricsPlus first, then LRCLIB, then NetEase Cloud Music.
 //
 // For YouTube/SoundCloud tracks where Artist is the uploader and Title
 // contains "Artist - Song", the title is split to build a better query.
-func fetch(ctx context.Context, artist, title string, duration time.Duration) ([]Line, error) {
+func fetch(ctx context.Context, artist, title, trackPath string, duration time.Duration) ([]Line, error) {
 	if artist == "" && title == "" {
 		return nil, ErrNotFound
 	}
@@ -176,6 +183,7 @@ func fetch(ctx context.Context, artist, title string, duration time.Duration) ([
 		rawTitle:    rawTitle,
 		cleanArtist: cleanArtist,
 		cleanTitle:  cleanTitle,
+		trackPath:   trackPath,
 		duration:    duration,
 	}
 
@@ -184,7 +192,8 @@ func fetch(ctx context.Context, artist, title string, duration time.Duration) ([
 	// 1. Prefer studio-grade word/line-synced lyrics from LyricsPlus (Apple Music /
 	// Musixmatch). When the playing YouTube track has a noticeably different
 	// duration than the studio master (e.g. an Official Music Video with an
-	// intro), align the word-level timestamps using LRCLIB's exact-duration match.
+	// intro or mid-song skit), align the timestamps using LRCLIB's exact-duration
+	// match and SponsorBlock's music_offtopic segments.
 	wantTags := extractVersionTags(meta.rawTitle)
 	tempoAltered := wantTags["slowed"] || wantTags["sped up"] || wantTags["nightcore"]
 	lpLines, masterDur, lpErr := fetchLyricsPlus(ctx, meta)
@@ -198,9 +207,33 @@ func fetch(ctx context.Context, artist, title string, duration time.Duration) ([
 			// shifted from the studio master; let LRCLIB try matching them first.
 			lpLines = nil
 		} else if durDiff >= 4.0 {
+			introApplied := false
 			if refLines, refErr := fetchLRCLIBExactDuration(ctx, query, meta, 4.0); refErr == nil && len(refLines) > 0 {
 				if offset, ok := computeAlignmentOffset(lpLines, refLines); ok && math.Abs(offset.Seconds()) >= 1.5 && math.Abs(offset.Seconds()) <= durDiff+8.0 {
 					lpLines = shiftLines(lpLines, offset)
+					introApplied = true
+				}
+			}
+			// Check SponsorBlock music_offtopic segments for YouTube videos that
+			// are longer than the studio master (mid-video skits/breaks, plus
+			// intro fallback when LRCLIB had no exact-duration video match).
+			if videoID := extractYouTubeVideoID(meta.trackPath); videoID != "" && meta.duration > masterDur+3*time.Second {
+				if segs, sbErr := fetchSponsorBlockOfftopic(ctx, videoID); sbErr == nil && len(segs) > 0 {
+					var midBreaks []offtopicSegment
+					for _, seg := range segs {
+						segDur := seg.End - seg.Start
+						if !introApplied && seg.Start <= 2500*time.Millisecond && segDur >= 4*time.Second && segDur.Seconds() <= durDiff+8.0 {
+							lpLines = shiftLines(lpLines, segDur)
+							introApplied = true
+							continue
+						}
+						if seg.Start >= 8*time.Second && seg.End <= meta.duration-6*time.Second && segDur >= 2*time.Second {
+							midBreaks = append(midBreaks, seg)
+						}
+					}
+					if len(midBreaks) > 0 {
+						lpLines = applyMidSongBreaks(lpLines, midBreaks)
+					}
 				}
 			}
 		}
@@ -239,6 +272,7 @@ type trackMatchHint struct {
 	rawTitle    string
 	cleanArtist string
 	cleanTitle  string
+	trackPath   string
 	duration    time.Duration
 }
 

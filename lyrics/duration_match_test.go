@@ -259,3 +259,97 @@ func TestComputeAlignmentOffsetPrefixOnlyOnSplitLines(t *testing.T) {
 		t.Fatalf("offset = %v, want ~0s (within deadband)", offset)
 	}
 }
+
+func TestExtractYouTubeVideoID(t *testing.T) {
+	cases := map[string]string{
+		"https://music.youtube.com/watch?v=AVRZXmg_iFE":                "AVRZXmg_iFE",
+		"https://www.youtube.com/watch?list=PL123&v=b4Bj7Zb-YD4&t=12s": "b4Bj7Zb-YD4",
+		"https://youtu.be/dGghkjpNCQ8?si=abc":                          "dGghkjpNCQ8",
+		"/home/user/music/song.mp3":                                    "",
+	}
+	for in, want := range cases {
+		if got := extractYouTubeVideoID(in); got != want {
+			t.Errorf("extractYouTubeVideoID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestLookupForTrackAppliesSponsorBlockMidSongBreak(t *testing.T) {
+	lpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{
+			"type": "Line",
+			"metadata": {
+				"source": "Apple",
+				"title": "on & on",
+				"artist": "piri & tommy",
+				"totalDuration": "2:19.760"
+			},
+			"lyrics": [
+				{"time": 11494, "duration": 2380, "text": "Big night, lost my weed but the beat goes"},
+				{"time": 97233, "duration": 11015, "text": "On, on, on, on, on, on, on, on"},
+				{"time": 110829, "duration": 2328, "text": "Big night, lost my weed but the beat goes"},
+				{"time": 121794, "duration": 2774, "text": "Good vibes seem to be in the air now"}
+			]
+		}`))
+	}))
+	defer lpSrv.Close()
+
+	lrcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[]`))
+	}))
+	defer lrcSrv.Close()
+
+	sbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[
+			{"category": "music_offtopic", "segment": [99.6, 105.9]},
+			{"category": "music_offtopic", "segment": [143.103, 159.021]}
+		]`))
+	}))
+	defer sbSrv.Close()
+
+	oldLP, oldLRC, oldSB := lyricsPlusBaseURL, lrclibBaseURL, sponsorBlockBaseURL
+	lyricsPlusBaseURL = lpSrv.URL
+	lrclibBaseURL = lrcSrv.URL
+	sponsorBlockBaseURL = sbSrv.URL
+	defer func() {
+		lyricsPlusBaseURL = oldLP
+		lrclibBaseURL = oldLRC
+		sponsorBlockBaseURL = oldSB
+	}()
+
+	lines, err := LookupForTrack(
+		context.Background(),
+		"",
+		"piri & tommy",
+		"piri & tommy - on & on (official video)",
+		"https://music.youtube.com/watch?v=AVRZXmg_iFE",
+		159*time.Second,
+	)
+	if err != nil {
+		t.Fatalf("LookupForTrack error: %v", err)
+	}
+	if len(lines) != 4 {
+		t.Fatalf("got %d lines, want 4", len(lines))
+	}
+	// Line 0 (before break) must be untouched.
+	if lines[0].Start != 11494*time.Millisecond {
+		t.Fatalf("lines[0].Start = %v, want 11.494s", lines[0].Start)
+	}
+	// Line 1 (straddling 99.6s) keeps Start=97.233s and extends End by +6.3s.
+	if lines[1].Start != 97233*time.Millisecond {
+		t.Fatalf("lines[1].Start = %v, want 97.233s", lines[1].Start)
+	}
+	if lines[1].End != (108248+6300)*time.Millisecond {
+		t.Fatalf("lines[1].End = %v, want 114.548s", lines[1].End)
+	}
+	// Lines 2 & 3 (after 99.6s break) must shift forward by +6.3s (not by the outro!).
+	if lines[2].Start != (110829+6300)*time.Millisecond {
+		t.Fatalf("lines[2].Start = %v, want 117.129s", lines[2].Start)
+	}
+	if lines[3].Start != (121794+6300)*time.Millisecond {
+		t.Fatalf("lines[3].Start = %v, want 128.094s", lines[3].Start)
+	}
+}

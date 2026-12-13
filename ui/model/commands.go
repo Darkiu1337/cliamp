@@ -329,7 +329,7 @@ func fetchTrackLyricsCmd(ctx context.Context, track playlist.Track, artist, titl
 	artist, title = lyricsSearch(artist, title)
 	dur := time.Duration(track.DurationSecs) * time.Second
 	return func() tea.Msg {
-		lines, err := lyrics.LookupWithDuration(requestContext(ctx), track.EmbeddedLyrics, artist, title, dur, lookups...)
+		lines, err := lyrics.LookupForTrack(requestContext(ctx), track.EmbeddedLyrics, artist, title, track.Path, dur, lookups...)
 		return lyricsLoadedMsg{lines: lines, err: err, query: query, gen: gen}
 	}
 }
