@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -287,7 +288,7 @@ func TestLookup(t *testing.T) {
 				t.Fatalf("lines = %+v, want %+v", got, tt.want)
 			}
 			for i := range got {
-				if got[i] != tt.want[i] {
+				if !reflect.DeepEqual(got[i], tt.want[i]) {
 					t.Fatalf("lines = %+v, want %+v", got, tt.want)
 				}
 			}

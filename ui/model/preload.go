@@ -22,6 +22,62 @@ const streamPreloadLeadTime = 3 * time.Second
 // takes 3-10 seconds, so we start preloading much earlier.
 const ytdlPreloadLeadTime = 15 * time.Second
 
+type trackCacheWarmer interface {
+	WarmTrackCache(paths []string)
+}
+
+// warmNeighborCache proactively resolves and caches the upcoming and previous
+// yt-dlp tracks in the background so Next and Previous switch nearly instantly.
+func (m *Model) warmNeighborCache() {
+	if m.player == nil || m.playlist == nil || m.welcomePlaying() {
+		return
+	}
+	warmer, ok := m.player.(trackCacheWarmer)
+	if !ok {
+		return
+	}
+	current, currentIdx := m.currentPlaybackTrack()
+	if currentIdx >= 0 && m.currentPlaybackIsLive(current) {
+		return
+	}
+
+	var targets []string
+	add := func(t playlist.Track) {
+		if t.Path == "" || t.Realtime || (currentIdx >= 0 && t.Path == current.Path) {
+			return
+		}
+		if !playlist.IsYTDL(t.Path) {
+			return
+		}
+		for _, existing := range targets {
+			if existing == t.Path {
+				return
+			}
+		}
+		targets = append(targets, t.Path)
+	}
+
+	if next, ok := m.preloadTarget(); ok {
+		add(next)
+	}
+	tracks := m.playlist.Tracks()
+	idx := m.playlist.Index()
+	if idx >= 0 && idx < len(tracks) {
+		if idx+1 < len(tracks) {
+			add(tracks[idx+1])
+		}
+		if idx+2 < len(tracks) {
+			add(tracks[idx+2])
+		}
+		if idx-1 >= 0 {
+			add(tracks[idx-1])
+		}
+	}
+	if len(targets) > 0 {
+		warmer.WarmTrackCache(targets)
+	}
+}
+
 // rearmStalePreload drops a preload that no longer holds the next track and
 // arms the next track at once. A preload that still holds it stays, so an
 // edit below the next track opens no new stream. Nothing is armed while
@@ -32,6 +88,7 @@ func (m *Model) rearmStalePreload() tea.Cmd {
 	if !m.player.IsPlaying() || m.buffering || m.tracksPaging || m.preloading || m.player.HasPreload() {
 		return nil
 	}
+	m.warmNeighborCache()
 	return m.preloadNext()
 }
 

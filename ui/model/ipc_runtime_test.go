@@ -557,4 +557,57 @@ func TestRuntimeStateFollowsAStreamStart(t *testing.T) {
 	if snapshot.Duration != 300 || snapshot.Seekable {
 		t.Fatalf("started snapshot = duration %v, seekable %v, want 300, false", snapshot.Duration, snapshot.Seekable)
 	}
+	if snapshot.Buffering {
+		t.Fatalf("started snapshot buffering = true, want false")
+	}
+}
+
+func TestRuntimeSnapshotReportsBufferingAndSeekCompletion(t *testing.T) {
+	engine := &playbackFakeEngine{
+		playing:  true,
+		seekable: true,
+		ytdlSeek: true,
+		position: 12 * time.Second,
+		duration: 240 * time.Second,
+	}
+	pl := playlist.New()
+	pl.Add(playlist.Track{Path: "https://music.youtube.com/watch?v=abc", Title: "Song", Stream: true, DurationSecs: 240})
+	pl.SetIndex(0)
+	m := Model{player: engine, playlist: pl, vis: ui.NewVisualizer(float64(engine.SampleRate()))}
+	m.SetIPCBroker(ipc.NewBroker())
+	m.publishIPCRuntimeState()
+	baseRev := m.ipcRuntime.revision
+
+	// Queue an async seek to 120s: snapshot must report buffering=true at target 120s.
+	updated, cmd := m.Update(v2Request(t, "seek.absolute", ipc.Request{Value: 120}))
+	m = updated.(Model)
+	if cmd == nil {
+		t.Fatal("expected async seek command")
+	}
+	snap := m.runtimeSnapshot()
+	if !snap.Buffering {
+		t.Fatalf("buffering during seek = false, want true")
+	}
+	if snap.Position != 120 {
+		t.Fatalf("position during seek = %v, want 120", snap.Position)
+	}
+	if snap.Revision <= baseRev {
+		t.Fatalf("revision = %d, want > %d when seek starts", snap.Revision, baseRev)
+	}
+	seekingRev := snap.Revision
+
+	// Simulate seek completing at integer 120s.
+	engine.position = 120 * time.Second
+	updated, _ = m.Update(seekTickMsg{target: 120 * time.Second, gen: m.seek.gen})
+	m = updated.(Model)
+	snap = m.runtimeSnapshot()
+	if snap.Buffering {
+		t.Fatalf("buffering after seek = true, want false")
+	}
+	if snap.Position != 120 {
+		t.Fatalf("position after seek = %v, want 120", snap.Position)
+	}
+	if snap.Revision <= seekingRev {
+		t.Fatalf("revision = %d, want > %d when seek lands", snap.Revision, seekingRev)
+	}
 }

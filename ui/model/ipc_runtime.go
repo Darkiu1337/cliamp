@@ -58,9 +58,10 @@ type ipcRuntimeFingerprint struct {
 	theme            string
 	streamTitle      string
 	streamError      string
-	// buffering, durationSecs and seekable change when a buffering track
-	// starts, so the new clock gets its own event.
+	// buffering, seekSeq, durationSecs and seekable change when a buffering
+	// track starts or a seek starts/lands, so the client clock re-anchors.
 	buffering    bool
+	seekSeq      uint64
 	durationSecs int64
 	seekable     bool
 }
@@ -709,7 +710,11 @@ func (m *Model) runtimeSnapshot() ipc.RuntimeSnapshot {
 		snapshot.Track = &info
 	}
 	snapshot.PlaybackDetached = m.playbackDetached
+	snapshot.Buffering = m.buffering || m.seek.active || m.seek.inFlight
 	position, duration := m.playbackClock()
+	if m.seek.active || m.seek.inFlight {
+		position = m.seek.targetPos
+	}
 	snapshot.Position = position.Seconds()
 	snapshot.Duration = duration.Seconds()
 	snapshot.Seekable = m.player.Seekable()
@@ -778,6 +783,7 @@ func playbackFingerprintChanged(a, b ipcRuntimeFingerprint) bool {
 		a.streamTitle != b.streamTitle ||
 		a.streamError != b.streamError ||
 		a.buffering != b.buffering ||
+		a.seekSeq != b.seekSeq ||
 		a.durationSecs != b.durationSecs ||
 		a.seekable != b.seekable
 }
@@ -824,7 +830,8 @@ func (m *Model) runtimeFingerprint() ipcRuntimeFingerprint {
 	fingerprint.eqPreset = m.EQPresetName()
 	fingerprint.detached = m.playbackDetached
 	fingerprint.streamTitle = m.effectiveStreamTitle()
-	fingerprint.buffering = m.buffering
+	fingerprint.buffering = m.buffering || m.seek.active || m.seek.inFlight
+	fingerprint.seekSeq = m.seek.completedSeq
 	_, duration := m.cachedClock()
 	fingerprint.durationSecs = int64(duration / time.Second)
 	fingerprint.seekable = m.playerSeekable()

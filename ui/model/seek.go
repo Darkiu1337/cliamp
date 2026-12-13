@@ -116,6 +116,7 @@ func (m *Model) queueSeekTarget(target time.Duration, debounceTicks int) tea.Cmd
 // signal sees the new value. A rewind with previous that lands reports the
 // play before it and starts a replay, which can scrobble again.
 func (m *Model) finishSeek() {
+	m.seek.completedSeq++
 	if m.seek.rewind {
 		m.seek.rewind = false
 		m.leaveTrack(m.seek.rewindAt, m.seek.rewindDur)

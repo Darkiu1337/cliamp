@@ -273,6 +273,7 @@ func (m *Model) stopByUser() {
 // nowPlaying fires a now-playing notification for the given track if configured.
 func (m *Model) nowPlaying(track playlist.Track) {
 	m.playingTrackStarted = true
+	m.warmNeighborCache()
 	if m.onTrackStart != nil && m.onTrackStart(track) {
 		m.onTrackStart = nil
 	}

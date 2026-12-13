@@ -146,9 +146,17 @@ type SortInfo struct {
 	Label string `json:"label"`
 }
 
-type LyricLine struct {
+type LyricWord struct {
 	Start float64 `json:"start"`
+	End   float64 `json:"end,omitempty"`
 	Text  string  `json:"text"`
+}
+
+type LyricLine struct {
+	Start float64     `json:"start"`
+	End   float64     `json:"end,omitempty"`
+	Text  string      `json:"text"`
+	Words []LyricWord `json:"words,omitempty"`
 }
 
 type HistoryInfo struct {

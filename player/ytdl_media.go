@@ -218,11 +218,12 @@ func directSeekPage(pageURL string) bool {
 // failed read and the pipe each time. A permanent resolve error fails the seek
 // without running yt-dlp again.
 func (p *Player) buildYTDLSeekPipeline(cur *trackPipeline, startSec int) (*trackPipeline, error) {
+	cache := p.getYTDLCache()
 	media, noDirect := cur.ytdlMedia, cur.ytdlNoDirect || !directSeekPage(cur.path)
 	fresh := false
 	if !noDirect && !media.usable(time.Now()) {
 		var err error
-		media, err = resolveYTDLMedia(context.Background(), cur.path)
+		media, err = cache.resolve(context.Background(), cur.path)
 		if isPermanentYTDLError(err) {
 			return nil, err
 		}
@@ -233,6 +234,7 @@ func (p *Player) buildYTDLSeekPipeline(cur *trackPipeline, startSec int) (*track
 		if tp, err := p.buildYTDLDirectPipeline(context.Background(), cur.path, media, startSec); err == nil {
 			return tp, nil
 		}
+		cache.invalidateMedia(cur.path)
 		noDirect = fresh
 	}
 	tp, err := p.buildYTDLPipeline(cur.path, startSec)
@@ -243,22 +245,55 @@ func (p *Player) buildYTDLSeekPipeline(cur *trackPipeline, startSec int) (*track
 	return tp, nil
 }
 
-// buildYTDLDirectSource starts a YouTube page at 0 from its direct media URL,
-// so the pipeline holds the URL from the start and the first seek needs no
-// yt-dlp run. It costs the same single yt-dlp run as the pipe, and that run
-// also reports the duration, so no separate probe runs. It falls back to the
-// pipe as buildYTDLSeekPipeline does, and also returns a permanent resolve
-// error without running yt-dlp again. When stale reports true, it cancels the
-// setup as buildYTDLPipeSource does.
+// buildYTDLCachedPipeline opens an already-cached local audio file for pageURL
+// via localFFmpegStreamer so playback and seeking are instant and offline.
+func (p *Player) buildYTDLCachedPipeline(pageURL, cachedPath string, knownDuration time.Duration) (*trackPipeline, error) {
+	decoder, format, err := decodeFFmpegLocal(cachedPath, p.sr, p.bitDepth)
+	if err != nil {
+		return nil, err
+	}
+	tp := &trackPipeline{
+		decoder:       decoder,
+		stream:        decoder,
+		format:        format,
+		seekable:      true,
+		path:          pageURL,
+		knownDuration: knownDuration,
+	}
+	tp.setKnownDuration(knownDuration)
+	return tp, nil
+}
+
+// buildYTDLDirectSource starts a YouTube page at 0. It checks the local disk
+// LRU cache first (instant start + instant seeking), then the in-memory
+// resolved media URL cache (zero yt-dlp startup), and finally resolves via
+// yt-dlp while downloading to the local LRU cache in the background for
+// instant Previous / Replay.
 func (p *Player) buildYTDLDirectSource(pageURL string, knownDuration time.Duration, probe bool, stale func() bool) (*trackPipeline, error) {
 	if stale != nil && stale() {
 		return nil, errSourceSuperseded
 	}
+	cache := p.getYTDLCache()
+
+	// Tier 2 hit: play straight from the local LRU audio cache (< 50 ms).
+	if cachedPath, ok := cache.lookupFile(pageURL); ok {
+		if tp, err := p.buildYTDLCachedPipeline(pageURL, cachedPath, knownDuration); err == nil {
+			if stale != nil && stale() {
+				tp.close()
+				return nil, errSourceSuperseded
+			}
+			applog.Debug("ytdl cache hit (disk): %s", pageURL)
+			return tp, nil
+		}
+		// Corrupt or unreadable cache entry — remove and fall through.
+		cache.removeFile(pageURL)
+	}
+
 	ctx, cancel := staleContext(stale)
 	defer cancel()
 	superseded := func() bool { return ctx.Err() != nil || (stale != nil && stale()) }
 
-	media, err := resolveYTDLMedia(ctx, pageURL)
+	media, err := cache.resolve(ctx, pageURL)
 	if superseded() {
 		return nil, errSourceSuperseded
 	}
@@ -277,13 +312,21 @@ func (p *Player) buildYTDLDirectSource(pageURL string, knownDuration time.Durati
 		}
 		if directErr == nil {
 			tp.knownDuration = cmp.Or(knownDuration, media.duration)
+			cache.cacheAsync(pageURL, media)
 			return tp, nil
 		}
+		// A cached direct URL may have been rejected (e.g. 403); drop it and retry fresh once.
+		cache.invalidateMedia(pageURL)
 		// A URL that fails right after its resolve would fail on a seek too.
 		noDirect, duration = true, media.duration
 	}
 
-	// No direct URL, or its read failed: play the pipe.
+	// No direct URL, or its read failed (e.g. ffmpeg IPv6 timeout): play the
+	// pipe while still caching the resolved media in the background via Go's
+	// Happy-Eyeballs HTTP client so Previous / Replay / Seek are instant.
+	if media != nil {
+		cache.cacheAsync(pageURL, media)
+	}
 	tp, err := p.buildYTDLPipeSource(pageURL, knownDuration, probe && duration == 0, stale)
 	if err != nil {
 		return nil, err

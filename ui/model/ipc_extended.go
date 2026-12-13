@@ -737,17 +737,36 @@ func (m *Model) handleIPCLyrics(request ipcLyricsRequest) tea.Cmd {
 		return nil
 	}
 	artist, title := lyricsSearch(m.lyricsArtistTitle())
+	dur := m.player.Duration()
+	if dur <= 0 && track.DurationSecs > 0 {
+		dur = time.Duration(track.DurationSecs) * time.Second
+	}
 	lookups := lyricsLookups(track, m.trackLyricsSources())
 	ctx := requestContext(request.Context)
 	return func() tea.Msg {
-		lines, err := lyrics.Lookup(ctx, track.EmbeddedLyrics, artist, title, lookups...)
+		lines, err := lyrics.LookupWithDuration(ctx, track.EmbeddedLyrics, artist, title, dur, lookups...)
 		if err != nil {
 			request.Reply <- ipc.Response{OK: false, Error: err.Error()}
 			return nil
 		}
 		items := make([]ipc.LyricLine, len(lines))
 		for i, line := range lines {
-			items[i] = ipc.LyricLine{Start: line.Start.Seconds(), Text: line.Text}
+			item := ipc.LyricLine{
+				Start: line.Start.Seconds(),
+				End:   line.End.Seconds(),
+				Text:  line.Text,
+			}
+			if len(line.Words) > 0 {
+				item.Words = make([]ipc.LyricWord, len(line.Words))
+				for j, w := range line.Words {
+					item.Words[j] = ipc.LyricWord{
+						Start: w.Start.Seconds(),
+						End:   w.End.Seconds(),
+						Text:  w.Text,
+					}
+				}
+			}
+			items[i] = item
 		}
 		request.Reply <- ipc.Response{OK: true, Lyrics: items}
 		return nil

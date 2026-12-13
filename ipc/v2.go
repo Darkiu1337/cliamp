@@ -107,6 +107,7 @@ type RuntimeSnapshot struct {
 	Revision         uint64     `json:"revision"`
 	PlaylistRevision uint64     `json:"playlist_revision"`
 	State            string     `json:"state,omitempty"`
+	Buffering        bool       `json:"buffering,omitempty"`
 	Track            *TrackInfo `json:"track,omitempty"`
 	LogicalTrack     *TrackInfo `json:"logical_track,omitempty"`
 	PlaybackDetached bool       `json:"playback_detached,omitempty"`

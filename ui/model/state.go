@@ -104,6 +104,7 @@ type seekState struct {
 	active       bool          // true from first keypress until seek completes
 	inFlight     bool          // a decoder-restarting seek command is running
 	gen          uint64        // bumped per track; completions from older tracks are ignored
+	completedSeq uint64        // bumped each time a seek lands so IPC emits post-seek position
 	reconnectGen uint64        // bumped per yt-dlp unpause reconnect or seek override
 	pending      bool          // targetPos still needs a commit once inFlight clears
 	targetPos    time.Duration // absolute target position

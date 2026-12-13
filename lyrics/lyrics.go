@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,10 +26,19 @@ import (
 // ErrNotFound is returned when no lyrics could be found from any source.
 var ErrNotFound = errors.New("no lyrics found")
 
+// Word represents a single word or syllable timing within a Line.
+type Word struct {
+	Start time.Duration
+	End   time.Duration
+	Text  string
+}
+
 // Line represents a single timestamped lyrical line.
 type Line struct {
 	Start time.Duration
+	End   time.Duration
 	Text  string
+	Words []Word
 }
 
 // httpClient is reused across all lyrics API calls.
@@ -48,8 +58,12 @@ const sourceTimeout = 10 * time.Second
 const maxResponseBody = 2 << 20
 
 type lrcResponse struct {
-	SyncedLyrics string `json:"syncedLyrics"`
-	PlainLyrics  string `json:"plainLyrics"`
+	TrackName    string  `json:"trackName"`
+	ArtistName   string  `json:"artistName"`
+	AlbumName    string  `json:"albumName"`
+	Duration     float64 `json:"duration"`
+	SyncedLyrics string  `json:"syncedLyrics"`
+	PlainLyrics  string  `json:"plainLyrics"`
 }
 
 type ncmSearchResponse struct {
@@ -99,6 +113,14 @@ type Source func(ctx context.Context) ([]Line, error)
 // the last LRCLIB or NetEase error, so a network failure does not read as
 // ErrNotFound. When both answer that they have none, it returns ErrNotFound.
 func Lookup(ctx context.Context, embedded, artist, title string, sources ...Source) ([]Line, error) {
+	return LookupWithDuration(ctx, embedded, artist, title, 0, sources...)
+}
+
+// LookupWithDuration behaves like Lookup, but also uses the playing track's
+// duration and raw title qualifiers (such as "(Official Video)", "(Remix)",
+// "(Live)") to pick the best-synced LRCLIB candidate instead of blindly taking
+// the first search result.
+func LookupWithDuration(ctx context.Context, embedded, artist, title string, duration time.Duration, sources ...Source) ([]Line, error) {
 	if lines := ParseEmbedded(embedded); len(lines) > 0 {
 		return lines, nil
 	}
@@ -116,7 +138,7 @@ func Lookup(ctx context.Context, embedded, artist, title string, sources ...Sour
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return fetch(ctx, artist, title)
+	return fetch(ctx, artist, title, duration)
 }
 
 // fetch requests lyrics for the given artist and title.
@@ -124,10 +146,12 @@ func Lookup(ctx context.Context, embedded, artist, title string, sources ...Sour
 //
 // For YouTube/SoundCloud tracks where Artist is the uploader and Title
 // contains "Artist - Song", the title is split to build a better query.
-func fetch(ctx context.Context, artist, title string) ([]Line, error) {
+func fetch(ctx context.Context, artist, title string, duration time.Duration) ([]Line, error) {
 	if artist == "" && title == "" {
 		return nil, ErrNotFound
 	}
+	rawTitle := strings.TrimSpace(title)
+	rawArtist := strings.TrimSpace(artist)
 
 	// YouTube titles often embed the real artist: "Artist - Song (Official Video)".
 	// If the title contains " - ", prefer that split over the uploader name.
@@ -140,26 +164,236 @@ func fetch(ctx context.Context, artist, title string) ([]Line, error) {
 		}
 	}
 
-	query := cleanQuery(artist) + " " + cleanQuery(title)
-	query = strings.TrimSpace(query)
+	cleanArtist := cleanQuery(artist)
+	cleanTitle := cleanQuery(title)
+	query := strings.TrimSpace(cleanArtist + " " + cleanTitle)
 	if query == "" {
-		query = artist + " " + title
+		query = strings.TrimSpace(artist + " " + title)
+	}
+
+	meta := trackMatchHint{
+		rawArtist:   rawArtist,
+		rawTitle:    rawTitle,
+		cleanArtist: cleanArtist,
+		cleanTitle:  cleanTitle,
+		duration:    duration,
 	}
 
 	var lastErr error
-	for _, source := range []func(context.Context, string) ([]Line, error){fetchLRCLIB, fetchNetEase} {
-		lines, err := source(ctx, query)
-		if err == nil && len(lines) > 0 {
-			return lines, nil
+
+	// 1. Prefer studio-grade word/line-synced lyrics from LyricsPlus (Apple Music /
+	// Musixmatch). When the playing YouTube track has a noticeably different
+	// duration than the studio master (e.g. an Official Music Video with an
+	// intro), align the word-level timestamps using LRCLIB's exact-duration match.
+	wantTags := extractVersionTags(meta.rawTitle)
+	tempoAltered := wantTags["slowed"] || wantTags["sped up"] || wantTags["nightcore"]
+	lpLines, masterDur, lpErr := fetchLyricsPlus(ctx, meta)
+	if lpErr == nil && len(lpLines) > 0 {
+		durDiff := 0.0
+		if meta.duration > 0 && masterDur > 0 {
+			durDiff = math.Abs(meta.duration.Seconds() - masterDur.Seconds())
 		}
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			lastErr = err
+		if tempoAltered && durDiff >= 4.0 {
+			// Tempo-altered tracks (slowed/sped up/nightcore) cannot simply be
+			// shifted from the studio master; let LRCLIB try matching them first.
+			lpLines = nil
+		} else if durDiff >= 4.0 {
+			if refLines, refErr := fetchLRCLIBExactDuration(ctx, query, meta, 4.0); refErr == nil && len(refLines) > 0 {
+				if offset, ok := computeAlignmentOffset(lpLines, refLines); ok && math.Abs(offset.Seconds()) >= 1.5 && math.Abs(offset.Seconds()) <= durDiff+8.0 {
+					lpLines = shiftLines(lpLines, offset)
+				}
+			}
+		}
+		if len(lpLines) > 0 {
+			return lpLines, nil
 		}
 	}
+	if lpErr != nil && !errors.Is(lpErr, ErrNotFound) {
+		lastErr = lpErr
+	}
+
+	lines, err := fetchLRCLIBWithHint(ctx, query, meta)
+	if err == nil && len(lines) > 0 {
+		return lines, nil
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		lastErr = err
+	}
+
+	lines, err = fetchNetEase(ctx, query)
+	if err == nil && len(lines) > 0 {
+		return lines, nil
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		lastErr = err
+	}
+
 	if lastErr != nil {
 		return nil, lastErr
 	}
 	return nil, ErrNotFound
+}
+
+type trackMatchHint struct {
+	rawArtist   string
+	rawTitle    string
+	cleanArtist string
+	cleanTitle  string
+	duration    time.Duration
+}
+
+var (
+	videoTagRegex   = regexp.MustCompile(`(?i)\b(?:official\s+(?:music\s+)?video|music\s+video|official\s+mv|mv)\b`)
+	versionTagRegex = regexp.MustCompile(`(?i)\b(live|remix|acoustic|slowed|sped\s*up|nightcore|radio\s*edit|extended|instrumental|karaoke)\b`)
+)
+
+func extractVersionTags(s string) map[string]bool {
+	out := make(map[string]bool)
+	if videoTagRegex.MatchString(s) {
+		out["video"] = true
+	}
+	for _, m := range versionTagRegex.FindAllStringSubmatch(s, -1) {
+		if len(m) > 1 {
+			out[strings.ToLower(strings.Join(strings.Fields(m[1]), " "))] = true
+		}
+	}
+	return out
+}
+
+func selectBestLRCLIB(results []lrcResponse, hint trackMatchHint) []Line {
+	type candidate struct {
+		resp  lrcResponse
+		lines []Line
+		score float64
+	}
+
+	targetDur := hint.duration.Seconds()
+	wantTags := extractVersionTags(hint.rawTitle)
+	wantVideo := wantTags["video"]
+	rawTitleLower := strings.ToLower(strings.TrimSpace(hint.rawTitle))
+	cleanTitleLower := strings.ToLower(strings.TrimSpace(hint.cleanTitle))
+	cleanArtistLower := strings.ToLower(strings.TrimSpace(hint.cleanArtist))
+
+	var synced []candidate
+	minSyncedDur := math.MaxFloat64
+	for _, r := range results {
+		if r.SyncedLyrics == "" {
+			continue
+		}
+		lines := parseLRC(r.SyncedLyrics)
+		if len(lines) == 0 {
+			continue
+		}
+		if r.Duration > 0 && r.Duration < minSyncedDur {
+			minSyncedDur = r.Duration
+		}
+		synced = append(synced, candidate{resp: r, lines: lines})
+	}
+
+	if len(synced) > 0 {
+		// Detect when a video track is noticeably longer than its studio counterpart
+		// (e.g. a 15-30s music video intro). In that case, a candidate with the
+		// video's duration whose lyrics still start at 00:00.xx is usually a bad
+		// studio-LRC reupload, whereas one with a real intro offset matches the video.
+		likelyHasVideoIntro := wantVideo && targetDur > 0 && minSyncedDur < math.MaxFloat64 && (targetDur-minSyncedDur) >= 8.0
+
+		bestIdx := 0
+		bestScore := -1e9
+		for i := range synced {
+			c := &synced[i]
+			r := c.resp
+			score := 0.0
+
+			// 1. Duration accuracy (most important signal for timestamp alignment).
+			if targetDur > 0 && r.Duration > 0 {
+				diff := math.Abs(r.Duration - targetDur)
+				switch {
+				case diff <= 1.5:
+					score += 100
+				case diff <= 3.0:
+					score += 75
+				case diff <= 6.0:
+					score += 40
+				case diff <= 12.0:
+					score += 10
+				default:
+					score -= math.Min(80, diff*2)
+				}
+			}
+
+			// 2. Version tag agreement (Official Video, Live, Remix, Slowed, etc.).
+			candTags := extractVersionTags(r.TrackName)
+			if wantVideo {
+				if candTags["video"] {
+					score += 45
+				}
+			} else if candTags["video"] && targetDur > 0 && r.Duration > 0 && math.Abs(r.Duration-targetDur) > 4 {
+				score -= 25
+			}
+			for tag := range wantTags {
+				if tag == "video" {
+					continue
+				}
+				if candTags[tag] {
+					score += 35
+				} else {
+					score -= 20
+				}
+			}
+			for tag := range candTags {
+				if tag == "video" {
+					continue
+				}
+				if !wantTags[tag] {
+					score -= 25
+				}
+			}
+
+			// 3. Intro sanity check for longer music videos.
+			if likelyHasVideoIntro {
+				firstStart := c.lines[0].Start.Seconds()
+				if firstStart >= 4.0 {
+					score += 25
+				} else if firstStart < 1.5 {
+					score -= 30
+				}
+			}
+
+			// 4. Title & artist text match.
+			rTrackLower := strings.ToLower(strings.TrimSpace(r.TrackName))
+			rCleanTitle := strings.ToLower(cleanQuery(r.TrackName))
+			rCleanArtist := strings.ToLower(cleanQuery(r.ArtistName))
+			if rawTitleLower != "" && rTrackLower == rawTitleLower {
+				score += 20
+			}
+			if cleanTitleLower != "" && (rCleanTitle == cleanTitleLower || strings.Contains(rCleanTitle, cleanTitleLower)) {
+				score += 15
+			}
+			if cleanArtistLower != "" && (rCleanArtist == cleanArtistLower || strings.Contains(rCleanArtist, cleanArtistLower) || strings.Contains(cleanArtistLower, rCleanArtist)) {
+				score += 15
+			}
+
+			c.score = score
+			if score > bestScore {
+				bestScore = score
+				bestIdx = i
+			}
+		}
+		return synced[bestIdx].lines
+	}
+
+	// Fall back to the first result with non-empty plain lyrics.
+	for _, r := range results {
+		if strings.TrimSpace(r.PlainLyrics) == "" {
+			continue
+		}
+		var lines []Line
+		for raw := range strings.SplitSeq(r.PlainLyrics, "\n") {
+			lines = append(lines, Line{Start: 0, Text: strings.TrimSpace(raw)})
+		}
+		return lines
+	}
+	return nil
 }
 
 // maxLRCFileSize limits how much of an .lrc file LRCFile reads.
@@ -244,6 +478,78 @@ func ParseEmbedded(data string) []Line {
 }
 
 func fetchLRCLIB(ctx context.Context, query string) ([]Line, error) {
+	return fetchLRCLIBWithHint(ctx, query, trackMatchHint{})
+}
+
+func fetchLRCLIBWithHint(ctx context.Context, query string, hint trackMatchHint) ([]Line, error) {
+	results, err := searchLRCLIB(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	if lines := selectBestLRCLIB(results, hint); len(lines) > 0 {
+		return lines, nil
+	}
+	return nil, ErrNotFound
+}
+
+// fetchLRCLIBExactDuration returns synced lyrics only when LRCLIB has a
+// candidate whose duration matches hint.duration within toleranceSecs.
+func fetchLRCLIBExactDuration(ctx context.Context, query string, hint trackMatchHint, toleranceSecs float64) ([]Line, error) {
+	results, err := searchLRCLIB(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	target := hint.duration.Seconds()
+	var filtered []lrcResponse
+	for _, r := range results {
+		if r.SyncedLyrics == "" || r.Duration <= 0 {
+			continue
+		}
+		if math.Abs(r.Duration-target) <= toleranceSecs {
+			filtered = append(filtered, r)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil, ErrNotFound
+	}
+	// Treat any candidate whose track is noticeably longer than its studio master
+	// as potentially having a video intro even if "(Official Video)" is omitted
+	// from the YouTube title (e.g. "Calvin Harris - Blame ft. John Newman").
+	adjustedHint := hint
+	if !extractVersionTags(hint.rawTitle)["video"] {
+		adjustedHint.rawTitle = hint.rawTitle + " (Official Video)"
+	}
+	// Include one short reference duration so intro-sanity detection works when
+	// filtered only contains long video entries.
+	if lines := selectBestLRCLIB(filtered, adjustedHint); len(lines) > 0 {
+		// If multiple duration-matched entries exist and one has a real intro
+		// (>= 4s) while the chosen one starts near 0s, prefer the intro-shifted one.
+		if lines[0].Start < 2*time.Second {
+			bestIntro := selectBestLRCLIBWithIntro(filtered, adjustedHint)
+			if len(bestIntro) > 0 && bestIntro[0].Start >= 4*time.Second {
+				return bestIntro, nil
+			}
+		}
+		return lines, nil
+	}
+	return nil, ErrNotFound
+}
+
+func selectBestLRCLIBWithIntro(results []lrcResponse, hint trackMatchHint) []Line {
+	var withIntro []lrcResponse
+	for _, r := range results {
+		parsed := parseLRC(r.SyncedLyrics)
+		if len(parsed) > 0 && parsed[0].Start >= 4*time.Second {
+			withIntro = append(withIntro, r)
+		}
+	}
+	if len(withIntro) == 0 {
+		return nil
+	}
+	return selectBestLRCLIB(withIntro, hint)
+}
+
+func searchLRCLIB(ctx context.Context, query string) ([]lrcResponse, error) {
 	searchURL := lrclibBaseURL + "/api/search?q=" + url.QueryEscape(query)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchURL, nil)
@@ -265,34 +571,10 @@ func fetchLRCLIB(ctx context.Context, query string) ([]Line, error) {
 	if err := httpclient.ReadJSON(resp.Body, maxResponseBody, &results); err != nil {
 		return nil, err
 	}
-
 	if len(results) == 0 {
 		return nil, ErrNotFound
 	}
-
-	// Prefer synced lyrics that contain at least one timestamped line.
-	for _, r := range results {
-		if r.SyncedLyrics == "" {
-			continue
-		}
-		if lines := parseLRC(r.SyncedLyrics); len(lines) > 0 {
-			return lines, nil
-		}
-	}
-
-	// Fall back to the first result with non-empty plain lyrics.
-	for _, r := range results {
-		if strings.TrimSpace(r.PlainLyrics) == "" {
-			continue
-		}
-		var lines []Line
-		for raw := range strings.SplitSeq(r.PlainLyrics, "\n") {
-			lines = append(lines, Line{Start: 0, Text: strings.TrimSpace(raw)})
-		}
-		return lines, nil
-	}
-
-	return nil, ErrNotFound
+	return results, nil
 }
 
 func fetchNetEase(ctx context.Context, query string) ([]Line, error) {

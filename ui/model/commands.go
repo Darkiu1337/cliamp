@@ -327,8 +327,9 @@ func refreshEmbeddedMetaCmd(track playlist.Track, gen uint64) tea.Cmd {
 func fetchTrackLyricsCmd(ctx context.Context, track playlist.Track, artist, title, query string, gen uint64, sources []trackLyricsSource) tea.Cmd {
 	lookups := lyricsLookups(track, sources)
 	artist, title = lyricsSearch(artist, title)
+	dur := time.Duration(track.DurationSecs) * time.Second
 	return func() tea.Msg {
-		lines, err := lyrics.Lookup(requestContext(ctx), track.EmbeddedLyrics, artist, title, lookups...)
+		lines, err := lyrics.LookupWithDuration(requestContext(ctx), track.EmbeddedLyrics, artist, title, dur, lookups...)
 		return lyricsLoadedMsg{lines: lines, err: err, query: query, gen: gen}
 	}
 }

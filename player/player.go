@@ -128,6 +128,11 @@ type Player struct {
 	// mid-track. Its next start plays through the yt-dlp pipe. Guarded by mu.
 	ytdlDirectFailed string
 
+	// ytdlCache holds the two-tier resolved-URL + bounded local-file LRU cache
+	// for YouTube / YouTube Music tracks so Next/Previous/Replay start fast.
+	ytdlCacheOnce sync.Once
+	ytdlCache     *ytdlCache
+
 	streamTitle atomic.Value // stores string, set by ICY reader callback
 
 	// The source registries are guarded by mu. Register writes them, and
@@ -1538,9 +1543,29 @@ func (p *Player) resumeSpeaker(drop bool) {
 	p.suspended = false
 }
 
+// getYTDLCache returns the Player's lazily initialized YouTube track cache.
+func (p *Player) getYTDLCache() *ytdlCache {
+	p.ytdlCacheOnce.Do(func() {
+		p.ytdlCache = newYTDLCache("")
+	})
+	return p.ytdlCache
+}
+
+// WarmTrackCache proactively resolves and caches neighbor YouTube / YouTube
+// Music tracks in the background so Next and Previous switch nearly instantly.
+func (p *Player) WarmTrackCache(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	p.getYTDLCache().Warm(paths)
+}
+
 // Close stops the speaker, clears all active streams, and waits for detached
 // close goroutines to finish.
 func (p *Player) Close() {
+	if p.ytdlCache != nil {
+		p.ytdlCache.Close()
+	}
 	p.Stop()
 	speaker.Clear()
 	p.closeWG.Wait()

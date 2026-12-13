@@ -5,7 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -163,7 +163,7 @@ func TestParseLRCRepeatedTimestamps(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			lines := parseLRC(tt.input)
-			if !slices.Equal(lines, tt.want) {
+			if !reflect.DeepEqual(lines, tt.want) {
 				t.Fatalf("parseLRC(%q) = %+v, want %+v", tt.input, lines, tt.want)
 			}
 		})
@@ -233,7 +233,7 @@ func TestLRCFile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("LRCFile() error = %v", err)
 			}
-			if !slices.Equal(got, tt.want) {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("LRCFile() = %+v, want %+v", got, tt.want)
 			}
 		})
